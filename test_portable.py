@@ -1,6 +1,7 @@
 """Exercise the installed wheel over stdio on all supported operating systems."""
 
 import asyncio
+import faulthandler
 import json
 import sys
 import tempfile
@@ -12,13 +13,18 @@ from PIL import Image, ImageDraw
 
 
 async def run(folder):
-    params = StdioServerParameters(command="ramus-mcp", args=["--dir", str(folder)])
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-I", "-u", "-m", "ramus_mcp", "--dir", str(folder)],
+    )
     async with stdio_client(params) as pipes, ClientSession(*pipes) as c:
+        print("initializing", flush=True)
         await c.initialize()
         assert len((await c.list_tools()).tools) == 11
         assert (await c.list_prompts()).prompts[0].name == "transfer_diagram"
 
         async def call(tool, fail=False, **args):
+            print(tool, flush=True)
             res = await c.call_tool(tool, args)
             assert bool(res.isError) == fail, (
                 res.content[0].text if res.isError else tool
@@ -64,4 +70,6 @@ async def run(folder):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
+        faulthandler.dump_traceback_later(90, exit=True)
         asyncio.run(run(Path(tmp)))
+        faulthandler.cancel_dump_traceback_later()
