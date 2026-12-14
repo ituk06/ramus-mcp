@@ -1,0 +1,10 @@
+{
+ "title":"Учёт обращений","notation":"DFD",
+ "blocks":[
+ {"id":"client","kind":"entity","name":"Клиент","box":[60,180,150,80]},
+ {"id":"register","name":"Зарегистрировать обращение","box":[310,170,180,100]},
+ {"id":"log","kind":"store","name":"Журнал","box":[590,185,155,70]}],
+ "arrows":[
+ {"source":"client","target":"register","name":"Заявка"},
+ {"source":"register","target":"log","name":"Запись"}]
+}

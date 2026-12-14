@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ramus-mcp"
+version = "1.0.0"
+description = "Create editable Ramus IDEF0 and DFD models from text and screenshots over MCP"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{name = "ituk06"}]
+dependencies = ["mcp>=1.30,<2","defusedxml>=0.7.1,<1","pillow>=11,<14","opencv-python-headless>=4.10,<6"]
+keywords = ["ramus","mcp","idef0","dfd"]
+classifiers = ["Operating System :: Microsoft :: Windows","Operating System :: MacOS","Operating System :: POSIX :: Linux"]
+
+[project.urls]
+Homepage = "https://github.com/ituk06/ramus-mcp"
+Issues = "https://github.com/ituk06/ramus-mcp/issues"
+
+[project.scripts]
+ramus-mcp = "ramus_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ramus_mcp"]
+
+[tool.hatch.build.targets.sdist]
+include = ["ramus_mcp", "README.md", "pyproject.toml", "example.json", "dfd.json", "NOTICE.md"]

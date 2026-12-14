@@ -1,0 +1,132 @@
+{
+  "title": "Обработка заказа",
+  "blocks": [
+    {
+      "id": "A0",
+      "name": "Обработать заказ",
+      "box": [
+        280,
+        166,
+        240,
+        112
+      ],
+      "font": 15
+    },
+    {
+      "id": "A1",
+      "parent": "A0",
+      "name": "Принять заказ"
+    },
+    {
+      "id": "A2",
+      "parent": "A0",
+      "name": "Собрать заказ"
+    },
+    {
+      "id": "A3",
+      "parent": "A0",
+      "name": "Передать заказ"
+    }
+  ],
+  "arrows": [
+    {
+      "source": "left",
+      "target": "A0",
+      "name": "Заявка"
+    },
+    {
+      "source": "top",
+      "target": "A0",
+      "end": "top",
+      "name": "Регламент"
+    },
+    {
+      "source": "bottom",
+      "target": "A0",
+      "end": "bottom",
+      "name": "Персонал"
+    },
+    {
+      "source": "A0",
+      "target": "right",
+      "name": "Выданный заказ"
+    },
+    {
+      "source": "left",
+      "target": "A1",
+      "name": "Заявка"
+    },
+    {
+      "source": "top",
+      "target": "j1",
+      "name": "Регламент",
+      "end": "top",
+      "show": false
+    },
+    {
+      "source": "j1",
+      "target": "A1",
+      "name": "Регламент",
+      "end": "top",
+      "show": false
+    },
+    {
+      "source": "j1",
+      "target": "j2",
+      "name": "Регламент",
+      "end": "top",
+      "show": true
+    },
+    {
+      "source": "j2",
+      "target": "A2",
+      "name": "Регламент",
+      "end": "top",
+      "show": false
+    },
+    {
+      "source": "j2",
+      "target": "A3",
+      "name": "Регламент",
+      "end": "top",
+      "show": false,
+      "via": [
+        [
+          664,
+          29
+        ]
+      ]
+    },
+    {
+      "source": "A1",
+      "target": "A2",
+      "name": "Заказ"
+    },
+    {
+      "source": "A2",
+      "target": "A3",
+      "name": "Посылка"
+    },
+    {
+      "source": "bottom",
+      "target": "A2",
+      "end": "bottom",
+      "name": "Персонал"
+    },
+    {
+      "source": "A3",
+      "target": "right",
+      "name": "Выданный заказ"
+    }
+  ],
+  "junctions": {
+    "j1": [
+      136,
+      29
+    ],
+    "j2": [
+      400,
+      29
+    ]
+  }
+}

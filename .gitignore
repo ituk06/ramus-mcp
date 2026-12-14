@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.rsf
+.DS_Store
+dist/
+.ruff_cache/
+*.class
+*.png
+*.jpg
+.env
