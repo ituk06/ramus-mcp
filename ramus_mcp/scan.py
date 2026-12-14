@@ -54,92 +54,90 @@ def ocr(im, warnings):
         return []
 
 
-def geometry(im, notation):
-    import cv2 as cv
-    import numpy as np
-
-    gray = cv.cvtColor(np.array(im), cv.COLOR_RGB2GRAY)
-    if np.median(gray) < 110:
-        gray = 255 - gray
-    mask = cv.threshold(gray, 192, 255, cv.THRESH_BINARY_INV)[1]
-    boxes = []
-    for cnt in cv.findContours(
-        cv.morphologyEx(mask, cv.MORPH_CLOSE, np.ones((3, 3), np.uint8)),
-        cv.RETR_LIST,
-        2,
-    )[0]:
-        x, y, w, h = cv.boundingRect(cnt)
-        if not (65 < w < 1400 and 34 < h < 690 and 0.48 < w / h < 10):
-            continue
-        if abs(cv.contourArea(cnt)) / (w * h) < 0.89:
-            continue
-        box = tuple(round(n / 2) for n in (x, y, w, h))
-        if not any(max(abs(i - j) for i, j in zip(box, b)) <= 5 for b in boxes):
-            boxes.append(box)
-    boxes.sort(key=lambda b: b[0] + b[1])
-    for x, y, w, h in boxes:
-        cv.rectangle(
-            mask, (2 * x - 3, 2 * y - 3), (2 * (x + w) + 3, 2 * (y + h) + 3), 0, -1
-        )
-    segments = []
-    for size in [(25, 1), (1, 25)]:
-        lines = cv.morphologyEx(mask, cv.MORPH_OPEN, cv.getStructuringElement(0, size))
-        for cnt in cv.findContours(lines, cv.RETR_EXTERNAL, 2)[0]:
-            x, y, w, h = cv.boundingRect(cnt)
-            if min(w, h) > 10:
-                continue
-            if w > h:
-                y = round((y + h / 2) / 2)
-                if 2 < y < 442:
-                    segments.append([(round(x / 2), y), (round((x + w - 1) / 2), y)])
-            else:
-                x = round((x + w / 2) / 2)
-                if 2 < x < 798:
-                    segments.append([(x, round(y / 2)), (x, round((y + h - 1) / 2))])
-    kinds = {}
-    if notation == "DFD":
-        # An open store has two parallel horizontals and two close verticals.
-        hs = [(a, b) for a, b in segments if a[1] == b[1]]
-        vs = [(a, b) for a, b in segments if a[0] == b[0]]
-        for x, y, w, h in boxes.copy():
-            if any(
-                abs(a[0] - x) <= 4 and abs(a[1] - y) <= 4 and abs(b[0] - x - w) <= 4
-                for a, b in hs
-            ) and any(
-                abs(a[0] - x) <= 4 and abs(a[1] - y) <= 4 and abs(b[1] - y - h) <= 4
-                for a, b in vs
-            ):
-                boxes.remove((x, y, w, h))
-                rect = (x - 2, y - 2, w + 2, h + 2)
-                boxes.append(rect)
-                kinds[rect] = "entity"
-        for (x, y), (r, _) in hs:
-            for (u, v), (q, _) in hs:
-                if v - y < 18 or abs(u - x) > 2 or abs(q - r) > 2:
-                    continue
-                bars = [
-                    a[0]
-                    for a, b in vs
-                    if abs(a[1] - y) < 4
-                    and abs(b[1] - v) < 4
-                    and x - 2 <= a[0] <= x + 18
-                ]
-                if len(bars) >= 2 and r - x > 36:
-                    rect = (x, y, r - x, v - y)
-                    boxes.append(rect)
-                    kinds[rect] = "store"
-        boxes.sort(key=lambda b: b[0] + b[1])
-        segments = [
-            line
-            for line in segments
-            if not any(
-                all(
-                    x - 2 <= a <= x + w + 2 and y - 2 <= b <= y + h + 2 for a, b in line
+def strokes(mask):
+    """Group neighboring pixel runs into axis-aligned strokes on a 2x canvas."""
+    found = []
+    for vertical, view in enumerate((mask, mask.transpose(Image.Transpose.TRANSPOSE))):
+        raw = view.tobytes()
+        width = view.width
+        runs = []
+        for i in range(view.height):
+            for m in re.finditer(rb"\xff{25,}", raw[i * width : (i + 1) * width]):
+                a, b = m.span()
+                near = next(
+                    (
+                        r
+                        for r in reversed(runs[-32:])
+                        if i - r[1] <= 1 and abs(a - r[2]) <= 6 and abs(b - r[3]) <= 6
+                    ),
+                    None,
                 )
-                for x, y, w, h in kinds
-            )
-        ]
-    return boxes[:160], segments[:300], kinds
+                if near:
+                    near[1] = i
+                    near[2] = min(a, near[2])
+                    near[3] = max(b, near[3])
+                else:
+                    runs.append([i, i, a, b])
+        for low, high, a, b in runs:
+            if high - low > 10:
+                continue
+            k = round((low + high) / 4)
+            if not 2 < k < (798 if vertical else 442):
+                continue
+            a, b = round(a / 2), round((b - 1) / 2)
+            found.append([(k, a), (k, b)] if vertical else [(a, k), (b, k)])
+    return found[:500]
+
+
+def geometry(im, notation):
+    from PIL import ImageDraw, ImageStat
+
+    gray = im.convert("L")
+    if ImageStat.Stat(gray).median[0] < 110:
+        gray = ImageOps.invert(gray)
+    mask = gray.point(lambda p: 255 if p <= 192 else 0)
+    lines = strokes(mask)
+    hs = [(a[0], b[0], a[1]) for a, b in lines if a[1] == b[1]]
+    vs = [(a[1], b[1], a[0]) for a, b in lines if a[0] == b[0]]
+    boxes = []
+    kinds = {}
+    for x, r, y in hs:
+        for u, q, v in hs:
+            if not (
+                18 <= v - y < 350
+                and 32 <= r - x < 700
+                and abs(x - u) <= 10
+                and abs(r - q) <= 10
+            ):
+                continue
+            bars = [z for t, b, z in vs if abs(t - y) <= 10 and abs(b - v) <= 10]
+            left = [z for z in bars if abs(z - x) <= 10]
+            right = [z for z in bars if abs(z - r) <= 10]
+            if not left:
+                continue
+            x0 = min(left)
+            kind = "process"
+            if right:
+                x1 = max(right)
+                if notation == "DFD" and len(set(left)) >= 2:
+                    kind = "entity"
+            elif notation == "DFD" and len(set(left)) >= 2:
+                x1 = r
+                kind = "store"
+            else:
+                continue
+            rect = (x0, y, x1 - x0, v - y)
+            if any(max(abs(i - j) for i, j in zip(rect, old)) <= 5 for old in boxes):
+                continue
+            boxes.append(rect)
+            kinds[rect] = kind
+    painter = ImageDraw.Draw(mask)
+    for x, y, w, h in boxes:
+        painter.rectangle(
+            (x * 2 - 3, y * 2 - 3, (x + w) * 2 + 3, (y + h) * 2 + 3), fill=0
+        )
+    boxes.sort(key=lambda b: b[0] + b[1])
+    return boxes[:160], strokes(mask)[:300], kinds
 
 
 def distance(p, a, b):

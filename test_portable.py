@@ -15,7 +15,14 @@ from PIL import Image, ImageDraw
 async def run(folder):
     params = StdioServerParameters(
         command=sys.executable,
-        args=["-I", "-u", "-m", "ramus_mcp", "--dir", str(folder)],
+        args=[
+            "-I",
+            "-u",
+            "-c",
+            "import faulthandler; faulthandler.dump_traceback_later(50); from ramus_mcp.server import main; main()",
+            "--dir",
+            str(folder),
+        ],
     )
     async with stdio_client(params) as pipes, ClientSession(*pipes) as c:
         print("initializing", flush=True)

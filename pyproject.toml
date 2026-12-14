@@ -9,7 +9,7 @@ description = "Create editable Ramus IDEF0 and DFD models from text and screensh
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{name = "ituk06"}]
-dependencies = ["mcp>=1.30,<2","defusedxml>=0.7.1,<1","pillow>=11,<14","opencv-python-headless>=4.10,<6"]
+dependencies = ["mcp>=1.30,<2","defusedxml>=0.7.1,<1","pillow>=11,<14"]
 keywords = ["ramus","mcp","idef0","dfd"]
 classifiers = ["Operating System :: Microsoft :: Windows","Operating System :: MacOS","Operating System :: POSIX :: Linux"]
 
