@@ -26,6 +26,9 @@ async def test(source, folder):
         tools = await client.list_tools()
         assert {t.name for t in tools.tools} == {
             "list_projects",
+            "open_project",
+            "export_diagram",
+            "edit_model_copy",
             "read_model",
             "rename_block_copy",
             "rename_labels_copy",

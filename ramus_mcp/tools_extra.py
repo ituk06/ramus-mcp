@@ -12,8 +12,8 @@ from zipfile import ZipFile
 from mcp.server.fastmcp import Image as MCPImage
 from mcp.types import ImageContent, TextContent, ToolAnnotations
 
-from . import rsf, scan
-from .diagram import SIDES, Diagram, layout
+from . import editor, rsf, scan
+from .diagram import Arrow, Block, Diagram, Point, layout
 
 
 def describe(spec, paths, warnings):
@@ -76,6 +76,7 @@ def install(mcp, project, directory, parse, read, read_rows):
         diagram: Diagram,
         template: str = "",
         accept_uncertain: bool = False,
+        open_after: bool = False,
     ) -> dict[str, object]:
         """Create a NEW editable RSF without Ramus. Optional trusted 2.0.2 template. Supply blocks with parent IDs and arrows for each page, omit box
         for auto placement. Verify image-derived draft before saving. No overwrite."""
@@ -95,7 +96,13 @@ def install(mcp, project, directory, parse, read, read_rows):
                 }:
                     raise ValueError("RSF verification failed")
             os.link(candidate, dest)
-        return dict(filename=output, ids=ids, arrows=len(paths), warnings=warnings)
+        result = dict(filename=output, ids=ids, arrows=len(paths), warnings=warnings)
+        if open_after:
+            try:
+                result["launch"] = open_project(output)
+            except (OSError, ValueError) as exc:
+                warnings.append(f"Saved but could not launch Ramus: {exc}")
+        return result
 
     @mcp.tool(annotations=read)
     def preview_diagram(
@@ -148,51 +155,82 @@ def install(mcp, project, directory, parse, read, read_rows):
     def read_connections(filename: str, page_id: int) -> dict[str, object]:
         """Read native sectors on one page_id (parent_id of its blocks), including paths,
         junction IDs, stream IDs and labels. Boundary stubs can have one missing end."""
-        rows = read_rows
-        from defusedxml.ElementTree import fromstring
-
         with ZipFile(project(filename)) as z:
-            model = parse(z)[0]
-            names = {e["id"]: e["name"] for e in model["streams"]}
+            sectors, _ = editor.graph(z, parse(z)[0], read_rows)
+            return dict(
+                page_id=page_id, sectors=[e for e in sectors if e["page"] == page_id]
+            )
 
-            def table(key):
-                return [
-                    r
-                    for r, _ in rows(
-                        fromstring(z.read("data/" + key + ".xml"), forbid_dtd=True)
-                    )
-                ]
+    @mcp.tool()
+    def open_project(filename: str) -> dict[str, object]:
+        """Launch local Ramus for a trusted RSF on explicit request. Reports dispatch only."""
+        path = project(filename)
+        with ZipFile(path) as z:
+            parse(z)
+        return editor.launch(path)
 
-            links = table("Core/attribute_other_elements")
-            selected = {
-                r["ELEMENT_ID"]: dict(id=int(r["ELEMENT_ID"]), points=[])
-                for r in links
-                if r["ATTRIBUTE_ID"] == "35" and int(r["OTHER_ELEMENT"]) == page_id
-            }
-            for r in links:
-                if r["ELEMENT_ID"] in selected and r["ATTRIBUTE_ID"] == "36":
-                    sid = int(r["OTHER_ELEMENT"])
-                    selected[r["ELEMENT_ID"]].update(
-                        stream_id=sid, name=names.get(sid, "")
-                    )
-            for r in table("IDEF0/attribute_sector_borders"):
-                if r["ELEMENT_ID"] in selected:
-                    s = max(int(r["BORDER_TYPE"]), int(r["FUNCTION_TYPE"]))
-                    selected[r["ELEMENT_ID"]][
-                        "source" if r["ATTRIBUTE_ID"] == "41" else "target"
-                    ] = dict(
-                        block=int(r["FUNCTION"]),
-                        side=SIDES[s] if s in range(4) else None,
-                        crosspoint=int(r["CROSSPOINT"]),
-                    )
-            for r in sorted(
-                table("IDEF0/attribute_sector_points"), key=lambda r: int(r["POSITION"])
-            ):
-                if r["ELEMENT_ID"] in selected:
-                    selected[r["ELEMENT_ID"]]["points"].append(
-                        [float(r[k + "_POSITION"]) for k in "XY"]
-                    )
-            return dict(page_id=page_id, sectors=list(selected.values()))
+    @mcp.tool(annotations=read)
+    def export_diagram(filename: str) -> dict[str, object]:
+        """Export one IDEF0/DFD graph for editing. sector_ids follows arrows in order.
+        Rebuilding a graph omits native metadata, classifiers and custom styles."""
+        spec, ids, warnings = editor.extract(project(filename), parse, read_rows)
+        return dict(diagram=spec.model_dump(), sector_ids=ids, warnings=warnings)
+
+    @mcp.tool()
+    def edit_model_copy(
+        filename: str,
+        output: str,
+        upsert_blocks: list[Block] | None = None,
+        delete_blocks: list[str] | None = None,
+        delete_sectors: list[int] | None = None,
+        add_arrows: list[Arrow] | None = None,
+        junctions: dict[str, Point] | None = None,
+        title: str = "",
+        open_after: bool = False,
+        accept_uncertain: bool = False,
+    ) -> dict[str, object]:
+        """Rebuild the editable graph in a NEW file. Native metadata, classifiers and styles are not copied.
+        Use export_diagram IDs. Supply id and name for block updates, unchanged fields are kept.
+        Remove incident sectors explicitly. Replace a route by deleting and adding.
+        Supply a full replacement junction map if changing junctions. Only open on request."""
+        spec, ids, _ = editor.extract(project(filename), parse, read_rows)
+        blocks = {b.id: b for b in spec.blocks}
+        removed = set(delete_sectors or [])
+        if removed - set(ids):
+            raise ValueError("Unknown sector")
+        for key in delete_blocks or []:
+            if key not in blocks:
+                raise ValueError("Unknown block " + key)
+            del blocks[key]
+        moved = set()
+        for b in upsert_blocks or []:
+            if b.id in blocks:
+                old = blocks[b.id]
+                b = old.model_copy(update=b.model_dump(exclude_unset=True))
+                if old.box != b.box or old.parent != b.parent:
+                    moved.add(b.id)
+            blocks[b.id] = b
+        if junctions is not None:
+            moved.update(k for k, v in junctions.items() if spec.junctions.get(k) != v)
+            spec.junctions = junctions
+        kept = []
+        for i, e in zip(ids, spec.arrows, strict=True):
+            if i in removed:
+                continue
+            if moved.intersection((e.source, e.target)):
+                e.via = []
+                e.label = None
+            kept.append(e)
+        spec.blocks = list(blocks.values())
+        spec.arrows = kept + (add_arrows or [])
+        if title:
+            spec.title = title
+        return create_model(
+            output,
+            Diagram.model_validate(spec.model_dump()),
+            open_after=open_after,
+            accept_uncertain=accept_uncertain,
+        )
 
     @mcp.tool(annotations=read)
     def attach_page(diagram: Diagram, parent: str, page: Diagram) -> dict[str, object]:

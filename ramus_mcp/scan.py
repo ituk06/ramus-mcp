@@ -54,15 +54,16 @@ def ocr(im, warnings):
         return []
 
 
-def strokes(mask):
+def strokes(mask, minimum=25):
     """Group neighboring pixel runs into axis-aligned strokes on a 2x canvas."""
+    pattern = re.compile(rb"\xff{%d,}" % minimum)
     found = []
     for vertical, view in enumerate((mask, mask.transpose(Image.Transpose.TRANSPOSE))):
         raw = view.tobytes()
         width = view.width
         runs = []
         for i in range(view.height):
-            for m in re.finditer(rb"\xff{25,}", raw[i * width : (i + 1) * width]):
+            for m in pattern.finditer(raw[i * width : (i + 1) * width]):
                 a, b = m.span()
                 near = next(
                     (
@@ -137,7 +138,26 @@ def geometry(im, notation):
             (x * 2 - 3, y * 2 - 3, (x + w) * 2 + 3, (y + h) * 2 + 3), fill=0
         )
     boxes.sort(key=lambda b: b[0] + b[1])
-    return boxes[:160], strokes(mask)[:300], kinds
+    # Short stubs beside a block can be shorter than a printed character.
+    # Require both a block and a perpendicular line before keeping them.
+    long = strokes(mask)
+    lines = long.copy()
+    for a, b in strokes(mask, 12):
+        if [a, b] in long or a[1] != b[1]:
+            continue
+        if not any(
+            y <= a[1] <= y + h and (abs(a[0] - x - w) <= 3 or abs(b[0] - x) <= 3)
+            for x, y, w, h in boxes
+        ):
+            continue
+        if any(
+            u[0] == v[0]
+            and min(abs(u[0] - a[0]), abs(u[0] - b[0])) <= 6
+            and min(abs(u[1] - a[1]), abs(v[1] - a[1])) <= 5
+            for u, v in long
+        ):
+            lines.append([a, b])
+    return boxes[:160], lines[:300], kinds
 
 
 def distance(p, a, b):
@@ -152,12 +172,35 @@ def trace(segments, blocks, labels, notes):
             if a[1] != b[1] or c[0] != d[0]:
                 continue
             p = c[0], a[1]
-            if distance(p, a, b) > 7 or distance(p, c, d) > 7:
+            if distance(p, a, b) > 5 or distance(p, c, d) > 5:
                 continue
-            if min(distance(p, v, v) for v in (a, b, c, d)) > 7:
+            if min(distance(p, v, v) for v in (a, b, c, d)) > 5:
+                continue
+            # A rounded bend ends just before the perpendicular stroke.
+            # Do not join the preceding crossing to that same endpoint.
+            if any(
+                lo < pos < hi
+                and min(pos - lo, hi - pos) <= 5
+                and any(
+                    other[axis] == other_end[axis]
+                    and 0 < (other[axis] - tip) * direction <= 5
+                    and distance(
+                        tuple(other[axis] if idx == axis else p[idx] for idx in (0, 1)),
+                        other,
+                        other_end,
+                    )
+                    <= 5
+                    for other, other_end in segments
+                )
+                for axis, (lo, hi, pos) in enumerate(
+                    ((a[0], b[0], p[0]), (c[1], d[1], p[1]))
+                )
+                for tip, direction in [(lo, -1), (hi, 1)]
+                if 0 < (tip - pos) * direction <= 5
+            ):
                 continue
             for k in (i, j):
-                cuts[k] = {v for v in cuts[k] if distance(p, v, v) > 7} | {p}
+                cuts[k] = {v for v in cuts[k] if distance(p, v, v) > 5} | {p}
     graph = defaultdict(set)
     for line in cuts:
         points = sorted(line)
@@ -224,7 +267,60 @@ def trace(segments, blocks, labels, notes):
                 if e[1]:
                     arrow[prefix] = e[1]
                     arrow[prefix + "_fraction"] = e[2]
+            # Restore a short final elbow lost in the arrowhead.
+            for idx, adj, border in [(0, 1, src), (-1, -2, dst)]:
+                if not border[1]:
+                    continue
+                horizontal = border[1] in ("left", "right")
+                if horizontal != (path[idx][1] == path[adj][1]):
+                    box = next(b["box"] for b in blocks if b["id"] == border[0])
+                    axis = 0 if horizontal else 1
+                    edge = box[axis] + (
+                        box[axis + 2] if border[1] in ("right", "bottom") else 0
+                    )
+                    if abs(path[idx][axis] - edge) > 2:
+                        if idx == 0:
+                            arrow["via"].insert(0, path[idx])
+                        else:
+                            arrow["via"].append(path[idx])
             paths.append((path, arrow))
+    # Orient junction chains from known inputs and block outputs.
+    reached = set()
+    for _, edge in paths:
+        if edge["source"] not in joints.values():
+            reached.add(edge["target"])
+    pending = [
+        (line, e)
+        for line, e in paths
+        if e["source"] in joints.values() and e["target"] in joints.values()
+    ]
+    while pending:
+        before = len(pending)
+        for line, e in pending.copy():
+            if e["source"] not in reached and e["target"] not in reached:
+                continue
+            if e["target"] in reached and e["source"] not in reached:
+                e["source"], e["target"] = e["target"], e["source"]
+                line.reverse()
+                e["via"] = line[1:-1]
+            reached.add(e["target"])
+            pending.remove((line, e))
+        if before == len(pending):
+            notes.append("Проверьте направления между развилками")
+            break
+    # OCR sometimes treats the arrowhead touching a port as a single digit.
+    for item in list(labels):
+        x, y, w, h = item["box"]
+        if (
+            item["confidence"] < 0.5
+            and len(item["text"]) == 1
+            and max(w, h) <= 16
+            and any(
+                hypot(x + w / 2 - line[-1][0], y + h / 2 - line[-1][1]) <= 9
+                for line, _ in paths
+            )
+        ):
+            labels.remove(item)
     for label in labels:
         x, y, w, h = label["box"]
         center = (x + w / 2, y + h / 2)

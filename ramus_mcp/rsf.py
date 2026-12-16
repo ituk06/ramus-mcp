@@ -272,6 +272,7 @@ def write(template, target, spec, paths):
             y -= height + 3
         if e.label and show:
             x, y = e.label
+            width, height = e._size or (width, height)
         add(
             "sector_properties",
             38,
@@ -280,7 +281,7 @@ def write(template, target, spec, paths):
             0,
             height,
             width,
-            max(width / 2 + 7, min(793 - width / 2, x)),
+            max(7, min(793 - width, x)),
             max(7, min(437 - height, y)),
             0,
             1,

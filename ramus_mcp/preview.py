@@ -52,10 +52,17 @@ def draw(spec, paths, page):
                 if e.label
                 else ((a + x) / 2 + (10 if a == x else 0), (b + y) / 2 - 13)
             )
-            canvas.text(
+            canvas.multiline_text(
                 pos,
-                e.name,
-                anchor="lt" if e.label else ("lm" if a == x else "mm"),
+                textwrap.fill(
+                    e.name,
+                    max(1, int((e._size[0] - 6) / 5)),
+                    break_long_words=False,
+                    break_on_hyphens=False,
+                )
+                if e._size
+                else e.name,
+                anchor="la" if e.label else ("lm" if a == x else "mm"),
                 fill=ink,
                 font=font(16),
                 stroke_width=2,

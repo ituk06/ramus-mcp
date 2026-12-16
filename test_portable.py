@@ -27,7 +27,7 @@ async def run(folder):
     async with stdio_client(params) as pipes, ClientSession(*pipes) as c:
         print("initializing", flush=True)
         await c.initialize()
-        assert len((await c.list_tools()).tools) == 11
+        assert len((await c.list_tools()).tools) == 14
         assert (await c.list_prompts()).prompts[0].name == "transfer_diagram"
 
         async def call(tool, fail=False, **args):
@@ -42,6 +42,30 @@ async def run(folder):
             model = json.loads(Path(file + ".json").read_text(encoding="utf-8"))
             name = file + ".rsf"
             await call("create_model", diagram=model, output=name)
+            original = (folder / name).read_bytes()
+            export = (await call("export_diagram", filename=name)).structuredContent
+            assert len(export["sector_ids"]) == len(model["arrows"])
+            key = export["diagram"]["blocks"][0]["id"]
+            await call(
+                "edit_model_copy",
+                filename=name,
+                output="edit" + name,
+                upsert_blocks=[dict(id=key, name="Новый блок")],
+            )
+            edited = (
+                await call("export_diagram", filename="edit" + name)
+            ).structuredContent
+            assert edited["diagram"]["blocks"][0]["name"] == "Новый блок"
+            assert edited["diagram"]["arrows"] == export["diagram"]["arrows"]
+            await call(
+                "edit_model_copy",
+                True,
+                filename=name,
+                output="invalid.rsf",
+                delete_blocks=[key],
+            )
+            assert not (folder / "invalid.rsf").exists()
+            assert (folder / name).read_bytes() == original
             await call("create_model", True, diagram=model, output=name)
             await call("create_model", True, diagram=model, output="../bad.rsf")
             data = (await call("read_model", filename=name)).structuredContent
@@ -66,6 +90,31 @@ async def run(folder):
             assert (await call("read_model", filename="copy" + name)).structuredContent[
                 "streams"
             ][0]["name"] == "Новый поток"
+        await call(
+            "edit_model_copy",
+            filename=name,
+            output="modified.rsf",
+            delete_blocks=[key],
+            delete_sectors=[export["sector_ids"][0]],
+            upsert_blocks=[dict(id="external", name="Партнёр", kind="entity")],
+            add_arrows=[
+                dict(
+                    source="external",
+                    target=export["diagram"]["blocks"][1]["id"],
+                    name="Запрос",
+                )
+            ],
+        )
+        copy = (
+            await call("export_diagram", filename="modified.rsf")
+        ).structuredContent["diagram"]
+        assert {e["name"] for e in copy["arrows"]} == {"Запись", "Запрос"}
+        assert {b["name"] for b in copy["blocks"]} == {
+            "Партнёр",
+            "Журнал",
+            "Зарегистрировать обращение",
+        }
+        await call("open_project", True, filename="../missing.rsf")
         pic = Image.new("RGB", (800, 444), "white")
         ImageDraw.Draw(pic).rectangle((220, 140, 590, 260), outline="black", width=2)
         pic.save(folder / "test.png")

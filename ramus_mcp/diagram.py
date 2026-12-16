@@ -39,6 +39,7 @@ class Arrow(Record):
     via: list[Point] = Field(default_factory=list, max_length=48)
     label: Point | None = None
     show: bool = True
+    _size: tuple[float, float] | None = None
 
 
 class Diagram(Record):
@@ -106,6 +107,13 @@ def route(p, q, s, t, via, boxes, used):
         for w in [20, 780, (a + c) / 2]:
             candidates.append([(a, b), (w, b), (w, d), (c, d)])
 
+    # Add lanes beside obstacles when a centerline would cut across a block.
+    for left, top, w, h in boxes:
+        for lane in (left - 10, left + w + 10):
+            candidates.append([(lane, y), (lane, v)])
+        for lane in (top - 10, top + h + 10):
+            candidates.append([(x, lane), (u, lane)])
+
     def score(line):
         cost = 18 * len(line)
         for a, b, k in [(line[0], line[1], s), (line[-1], line[-2], t)]:
@@ -125,9 +133,15 @@ def route(p, q, s, t, via, boxes, used):
 
     if p == q:
         raise ValueError("Coincident ports")
-    return min(
-        (simplify([p, *path, q]) for path in candidates if all(map(inside, path))),
-        key=score,
+    return list(
+        min(
+            dict.fromkeys(
+                tuple(simplify([p, *path, q]))
+                for path in candidates
+                if all(map(inside, path))
+            ),
+            key=score,
+        )
     )
 
 
@@ -177,6 +191,31 @@ def layout(spec):
                 else:
                     f = i / (n - 1) if n > 1 else 0.5
                     x, y = 80 + (640 - w) * f, 54 + (336 - h) * f
+                occupied = [other.box for other in group if other.box]
+
+                def free(cx, cy):
+                    return (
+                        inside((cx, cy))
+                        and inside((cx + w, cy + h))
+                        and not any(
+                            crosses((cx - 6, cy - 6), (cx + w + 6, cy + h + 6), rect)
+                            for rect in occupied
+                        )
+                    )
+
+                if not free(x, y):
+                    options = [
+                        (a, b)
+                        for a in range(32, 780, 16)
+                        for b in range(28, 424, 16)
+                        if free(a, b)
+                    ]
+                    if not options:
+                        raise ValueError("No room on page for " + b.id)
+                    x, y = min(
+                        options,
+                        key=lambda pair: (pair[0] - x) ** 2 + (pair[1] - y) ** 2,
+                    )
                 b.box = tuple(round(k, 2) for k in (x, y, w, h))
             x, y, w, h = b.box
             if min(w, h) < 10 or not inside((x, y)) or not inside((x + w, y + h)):
@@ -285,6 +324,9 @@ def layout(spec):
                 warnings.append(
                     f"{b.id}: проверьте баланс границ {list((upper - lower) + (lower - upper))}"
                 )
+    from .labels import place
+
+    place(pages, paths, warnings)
     return spec, paths, list(dict.fromkeys(warnings))
 
 
