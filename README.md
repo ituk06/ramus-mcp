@@ -15,7 +15,7 @@ uvx ramus-mcp
 Запуск непосредственно из GitHub доступен независимо от PyPI.
 
 ```sh
-uvx --from git+https://github.com/ituk06/ramus-mcp.git@v1.0.0 ramus-mcp
+uvx --from git+https://github.com/ituk06/ramus-mcp.git@v1.1.0 ramus-mcp
 ```
 
 По умолчанию сервер создаёт папку Documents/RamusModels в домашнем каталоге. Укажите существующую папку через --dir или переменную RAMUS_DIR. Положите туда изображения и копии проектов. После запуска сервер ожидает сообщения по stdio.
@@ -23,7 +23,7 @@ uvx --from git+https://github.com/ituk06/ramus-mcp.git@v1.0.0 ramus-mcp
 ### Codex
 
 ```sh
-codex mcp add ramus -- uvx --from git+https://github.com/ituk06/ramus-mcp.git@v1.0.0 ramus-mcp
+codex mcp add ramus -- uvx ramus-mcp
 ```
 
 ### Claude Desktop и Cursor
@@ -35,13 +35,13 @@ codex mcp add ramus -- uvx --from git+https://github.com/ituk06/ramus-mcp.git@v1
   "mcpServers": {
     "ramus": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/ituk06/ramus-mcp.git@v1.0.0", "ramus-mcp"]
+      "args": ["ramus-mcp"]
     }
   }
 }
 ```
 
-После публикации на PyPI достаточно аргументов ["ramus-mcp"]. Для переноса изображений нужен клиент, который передаёт изображения из ответов инструментов модели с поддержкой зрения.
+Для переноса изображений нужен клиент, который передаёт изображения из ответов инструментов модели с поддержкой зрения.
 
 ## Пример
 
